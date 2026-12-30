@@ -2,6 +2,7 @@ import type {
   Assessment,
   ClassMeeting,
   Course,
+  DueAt,
   ExamEvent,
   IsoDate,
   SemesterView,
@@ -61,6 +62,14 @@ export function examCourse(
   );
 }
 
+/** Timed deadlines follow the timeline's timezone. Date-only work keeps its written date. */
+export function timelineDue(due: DueAt, tz: string) {
+  const ms = !due.dateOnly && due.instant ? Date.parse(due.instant) : NaN;
+  if (!Number.isFinite(ms)) return { ...due, date: dueCalendarDate(due), atMin: null };
+  const { date, minutesOfDay } = getLocalParts(new Date(ms), tz);
+  return { ...due, date, tz, atMin: minutesOfDay };
+}
+
 /**
  * One local day in time order: its classes and exams, the unfinished work due that day, and the
  * free gaps between them that are still ahead of `now`. Anything with no clock time sorts last.
@@ -118,22 +127,15 @@ export function buildDayTimeline(
       };
     });
 
-  const due = semester.assessments
-    .filter(
-      (a) =>
-        a.due &&
-        a.score === null &&
-        (a.state === "upcoming" || a.state === "missing") &&
-        dueCalendarDate(a.due) === date,
-    )
-    .map((assessment): DayEntry & { kind: "due" } => {
-      const instant = assessment.due?.instant;
-      const atMin =
-        !assessment.due?.dateOnly && instant
-          ? getLocalParts(new Date(instant), tz).minutesOfDay
-          : null;
-      return { kind: "due", atMin, assessment, course: courses.get(assessment.courseId) };
-    });
+  const due: Array<DayEntry & { kind: "due" }> = [];
+  for (const assessment of semester.assessments) {
+    const { due: deadline, score, state } = assessment;
+    if (!deadline || score !== null || (state !== "upcoming" && state !== "missing")) continue;
+
+    const { date: dueDate, atMin } = timelineDue(deadline, tz);
+    if (dueDate !== date) continue;
+    due.push({ kind: "due", atMin, assessment, course: courses.get(assessment.courseId) });
+  }
 
   const free: Array<DayEntry & { kind: "free" }> = [];
   const busy = [...classes, ...exams]

@@ -3,7 +3,6 @@ import {
   addCalendarDays,
   buildDayTimeline,
   checkExamConflicts,
-  dueCalendarDate,
   dueSortKeyMs,
   getLocalParts,
   rankStudyRoi,
@@ -12,6 +11,7 @@ import {
   type ExamConflictFinding,
   type RankedAssessment,
   termBreak,
+  timelineDue,
 } from "@hayzen/core";
 import { Link } from "@tanstack/react-router";
 import {
@@ -254,6 +254,7 @@ function DeadlineRow({ item }: { readonly item: RankedAssessment }) {
   const now = useNow();
   const { settings } = useHayzen();
   const { assessment: a, course } = item;
+  const due = a.due && timelineDue(a.due, settings?.timezone ?? "America/Toronto");
   const avail = availabilityLabel(a, now, a.due?.tz ?? settings?.timezone);
   return (
     <li className="group flex items-center gap-3 px-3.5 py-2">
@@ -271,7 +272,7 @@ function DeadlineRow({ item }: { readonly item: RankedAssessment }) {
         </Link>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.7rem] text-fg-subtle">
           <CourseTag course={course} />
-          <span className="nums">{dueLabel(a.due, now, a.due?.tz)}</span>
+          <span className="nums">{dueLabel(due, now)}</span>
           {avail && (
             <span
               className={cx(
@@ -376,6 +377,7 @@ function NeedsYourOk() {
 }
 
 interface AheadItem {
+  readonly dueMs?: number;
   readonly key: string;
   readonly date: string;
   readonly course: Course | undefined;
@@ -414,19 +416,19 @@ function ComingUpMargin({ after }: { readonly after: string }) {
     }
     const snap = selectToday(semester, now, tz);
     for (const a of [...snap.urgentAssessments, ...snap.upcomingAssessments]) {
-      if (!a.assessment.due) continue;
-      const date = dueCalendarDate(a.assessment.due);
+      const { due } = a.assessment;
+      if (!due) continue;
+      const { date, atMin } = timelineDue(due, tz);
       if (date <= after) continue;
       out.push({
         key: a.assessment.id,
+        dueMs: atMin === null ? Number.MAX_SAFE_INTEGER : dueSortKeyMs(due),
         date,
         course: a.course,
         code: undefined,
         title: a.assessment.title,
         detail: [
-          a.assessment.due.dateOnly
-            ? null
-            : dueLabel(a.assessment.due, now, a.assessment.due.tz).split(" · ").pop(),
+          due.dateOnly ? null : atMin === null ? dueLabel(due, now) : clockOf(atMin),
           a.assessment.weight !== null ? pct(a.assessment.weight) : null,
         ]
           .filter(Boolean)
@@ -434,7 +436,10 @@ function ComingUpMargin({ after }: { readonly after: string }) {
         courseId: a.assessment.courseId,
       });
     }
-    return out.sort((x, y) => x.date.localeCompare(y.date)).slice(0, 6);
+    // Keep exams first, then order deadlines by instant even when the local clock repeats.
+    return out
+      .sort((x, y) => x.date.localeCompare(y.date) || (x.dueMs ?? 0) - (y.dueMs ?? 0))
+      .slice(0, 6);
   }, [semester, now, tz, today, after]);
   if (items.length === 0)
     return (
@@ -1106,11 +1111,14 @@ export default function TodayPage() {
   });
   const bestLabel = best ? `${best.courseCode} ${best.title}` : null;
   // Today and tomorrow are on the timeline; the lists below hold the rest.
-  const onTimeline = (a: RankedAssessment) => {
-    const date = a.assessment.due ? dueCalendarDate(a.assessment.due) : null;
-    return date === local.date || date === tomorrow;
-  };
-  const overdue = snap.urgentAssessments.filter((a) => a.status === "overdue" && !onTimeline(a));
+  const onTimeline = new Set(
+    [...todayEntries, ...tomorrowEntries].flatMap((e) =>
+      e.kind === "due" ? [e.assessment.id] : [],
+    ),
+  );
+  const overdue = snap.urgentAssessments.filter(
+    (a) => a.status === "overdue" && !onTimeline.has(a.assessment.id),
+  );
   const undated = snap.upcomingAssessments.filter((a) => a.urgency === "no_date");
   const isEmpty =
     semester.courses.length === 0 &&

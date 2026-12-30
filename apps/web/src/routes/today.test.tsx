@@ -1,5 +1,5 @@
 import type { ExamEvent, IsoDate, SemesterView, Task } from "@hayzen/contracts";
-import { createDemoSemester } from "@hayzen/core";
+import { createDemoSemester, parseDueAt } from "@hayzen/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import TodayPage, { partitionTasks } from "./today";
@@ -66,6 +66,59 @@ describe("partitionTasks", () => {
     const { open, done } = partitionTasks(tasks);
     expect(open.map((t) => t.id)).toEqual(["t_open_soon", "t_open_nodue"]);
     expect(done.map((t) => t.id)).toEqual(["t_done_new", "t_done_old"]);
+  });
+});
+
+describe("deadlines on Today", () => {
+  const la = "America/Los_Angeles";
+  function render(deadlines: [title: string, instant: string, tz: string][]) {
+    view.now = new Date("2026-11-18T14:40:00Z");
+    const demo = createDemoSemester(view.now);
+    view.semester = {
+      ...demo,
+      meetings: [],
+      exams: [],
+      tasks: [],
+      changes: [],
+      assessments: deadlines.map(([title, instant, tz], i) => ({
+        ...demo.assessments[i]!,
+        title,
+        due: parseDueAt(instant, tz),
+        state: "upcoming",
+        score: null,
+        submittable: true,
+        submissionTracked: true,
+      })),
+    };
+    const html = renderToStaticMarkup(<TodayPage />);
+    return Array.from(html.matchAll(/<section\b.*?<\/section>/gs), ([section]) =>
+      section.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+    );
+  }
+
+  it("keeps actionable deadlines on exactly one side of local midnight", () => {
+    const [today, , overdue] = render([
+      ["Field notes", "2026-11-18T04:15:00Z", "UTC"],
+      ["Draft review", "2026-11-18T07:30:00Z", la],
+    ]);
+    expect(today).toMatch(/2:30 AM.*Draft review.*Overdue/);
+    expect(today).not.toContain("Field notes");
+    expect(overdue).toMatch(/Field notes.*Yesterday · 11:15 PM/);
+    expect(overdue).not.toContain("Draft review");
+  });
+
+  it("lists later deadlines by local date and time without repeating tomorrow", () => {
+    const [, tomorrow, later] = render([
+      ["Studio journal", "2026-11-20T03:10:00Z", "UTC"],
+      ["Lab notebook", "2026-11-20T07:30:00Z", la],
+      ["Project brief", "2026-11-22T00:15:00Z", "UTC"],
+      ["Peer feedback", "2026-11-22T02:00:00Z", "America/Toronto"],
+    ]);
+    expect(tomorrow).toMatch(/10:10 PM.*Studio journal/);
+    expect(tomorrow).not.toContain("Lab notebook");
+    expect(later).not.toContain("Studio journal");
+    expect(later).toMatch(/Nov 20 Lab notebook.*2:30 AM.*Nov 21 Project brief.*7:15 PM/);
+    expect(later).toMatch(/Project brief.*Peer feedback.*9:00 PM/);
   });
 });
 

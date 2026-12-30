@@ -126,6 +126,36 @@ describe("buildDayTimeline", () => {
     expect(day[0]).toMatchObject({ kind: "due", atMin: 12 * 60 });
   });
 
+  it("moves a timed deadline to the next local day but keeps a date-only deadline in place", () => {
+    const tz = "America/Los_Angeles";
+    const date = "2026-11-18";
+    const s = semester(
+      [],
+      [
+        assessment("late", { date, instant: "2026-11-19T07:30:00.000Z", tz, dateOnly: false }),
+        assessment("date", { date, tz, dateOnly: true }),
+      ],
+    );
+    expect(buildDayTimeline(s, "2026-11-19", NOW, TZ)).toMatchObject([
+      { kind: "due", assessment: { id: "late" }, atMin: 2 * 60 + 30 },
+    ]);
+    expect(buildDayTimeline(s, date, NOW, TZ)).toMatchObject([
+      { kind: "due", assessment: { id: "date" }, atMin: null },
+    ]);
+  });
+
+  it("places an instant without a stored date on the previous local day", () => {
+    const tz = "America/Los_Angeles";
+    const s = semester(
+      [],
+      [assessment("early", { instant: "2026-11-19T02:30:00-05:00", tz: TZ, dateOnly: false })],
+    );
+    expect(buildDayTimeline(s, "2026-11-18", NOW, tz)).toMatchObject([
+      { kind: "due", atMin: 23 * 60 + 30 },
+    ]);
+    expect(buildDayTimeline(s, "2026-11-19", NOW, tz)).toEqual([]);
+  });
+
   it("puts the day's exams in place, and never calls exam time free", () => {
     const s = {
       ...semester([meeting("m1", "09:50", "10:30"), meeting("m2", "16:00", "17:00")]),
